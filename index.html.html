@@ -1,0 +1,685 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#05080c">
+<title>Satelity AR — obserwatorium kieszonkowe</title>
+<style>
+  :root{
+    --pane: rgba(7,13,19,.78);
+    --line: rgba(140,190,220,.22);
+    --txt: #eaf6ff;
+    --dim: #8fa6b3;
+    --acc: #5fd9ff;
+    --gold:#ffd166;
+    --ok:  #8cffb0;
+    --sel: #ff7a9e;
+  }
+  body.night{
+    --pane: rgba(20,4,4,.82);
+    --line: rgba(255,90,90,.25);
+    --txt: #ffd9d9;
+    --dim: #b06a6a;
+    --acc: #ff6b6b;
+    --gold:#ff9d6b;
+    --ok:  #ff8a8a;
+    --sel: #ff5c5c;
+  }
+  *{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{height:100%;overflow:hidden;background:#05080c;color:var(--txt);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;}
+  .mono{font-family:ui-monospace,"SF Mono",SFMono-Regular,Menlo,monospace;}
+  #cam{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;background:#05080c}
+  #tint{position:fixed;inset:0;background:#3a0505;mix-blend-mode:multiply;opacity:0;
+    pointer-events:none;transition:opacity .4s}
+  body.night #tint{opacity:.9}
+  #view{position:fixed;inset:0;touch-action:none}
+
+  /* ── top telemetry strip ─────────────────────────── */
+  #top{position:fixed;top:0;left:0;right:0;display:flex;justify-content:space-between;
+    align-items:center;gap:8px;padding:calc(env(safe-area-inset-top) + 8px) 12px 8px;
+    background:linear-gradient(to bottom, rgba(5,8,12,.75), transparent);
+    font-family:ui-monospace,"SF Mono",Menlo,monospace;font-size:11px;color:var(--dim);
+    letter-spacing:.06em;pointer-events:none;z-index:5}
+  #top b{color:var(--txt);font-weight:600}
+  #brand{position:fixed;top:calc(env(safe-area-inset-top) + 30px);left:12px;z-index:5;
+    font-size:10px;letter-spacing:.34em;color:var(--dim);opacity:.7;pointer-events:none}
+
+  /* ── buttons ─────────────────────────────────────── */
+  #btns{position:fixed;right:10px;bottom:calc(env(safe-area-inset-bottom) + 14px);
+    display:flex;flex-direction:column;gap:10px;z-index:6}
+  .rbtn{width:52px;height:52px;border-radius:50%;border:1px solid var(--line);
+    background:var(--pane);color:var(--txt);font-size:11px;font-weight:600;
+    letter-spacing:.04em;display:flex;flex-direction:column;align-items:center;
+    justify-content:center;gap:1px;backdrop-filter:blur(10px);cursor:pointer;
+    user-select:none;-webkit-user-select:none}
+  .rbtn span{font-size:17px;line-height:1}
+  .rbtn.on{border-color:var(--acc);color:var(--acc);box-shadow:0 0 12px rgba(95,217,255,.25)}
+  .rbtn:active{transform:scale(.94)}
+
+  /* ── radar ───────────────────────────────────────── */
+  #radar{position:fixed;left:10px;bottom:calc(env(safe-area-inset-bottom) + 14px);
+    z-index:6;border-radius:50%;pointer-events:none}
+
+  /* ── panels ──────────────────────────────────────── */
+  .panel{position:fixed;left:0;right:0;bottom:0;z-index:10;background:var(--pane);
+    border-top:1px solid var(--line);backdrop-filter:blur(16px);
+    padding:16px 18px calc(env(safe-area-inset-bottom) + 18px);
+    transform:translateY(105%);transition:transform .28s cubic-bezier(.2,.8,.2,1)}
+  .panel.open{transform:translateY(0)}
+  .p-head{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:12px}
+  .p-title{font-size:15px;font-weight:700;letter-spacing:.02em}
+  .p-eyebrow{font-size:10px;letter-spacing:.28em;color:var(--dim);margin-bottom:3px}
+  .x{border:none;background:none;color:var(--dim);font-size:22px;padding:2px 6px;cursor:pointer}
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:8px 16px;
+    font-family:ui-monospace,"SF Mono",Menlo,monospace;font-size:12.5px}
+  .grid .k{color:var(--dim);font-size:10px;letter-spacing:.14em;margin-bottom:1px}
+  .badge{display:inline-block;margin-top:12px;padding:5px 12px;border-radius:999px;
+    font-size:11px;letter-spacing:.08em;border:1px solid var(--line);color:var(--dim)}
+  .badge.vis{border-color:var(--ok);color:var(--ok)}
+
+  /* settings rows */
+  .row{display:flex;justify-content:space-between;align-items:center;padding:11px 0;
+    border-bottom:1px solid var(--line);font-size:14px}
+  .row:last-child{border-bottom:none}
+  .row small{display:block;color:var(--dim);font-size:11px;margin-top:2px}
+  .sw{width:46px;height:27px;border-radius:999px;border:1px solid var(--line);
+    background:rgba(255,255,255,.06);position:relative;cursor:pointer;flex:none}
+  .sw::after{content:"";position:absolute;top:2px;left:2px;width:21px;height:21px;
+    border-radius:50%;background:var(--dim);transition:.18s}
+  .sw.on{background:rgba(95,217,255,.18);border-color:var(--acc)}
+  .sw.on::after{left:21px;background:var(--acc)}
+  .cal{display:flex;gap:6px;align-items:center}
+  .cal button{width:38px;height:32px;border-radius:8px;border:1px solid var(--line);
+    background:none;color:var(--txt);font-family:ui-monospace,Menlo,monospace;cursor:pointer}
+  input[type=range]{width:130px;accent-color:var(--acc)}
+
+  /* passes */
+  .pass{display:flex;justify-content:space-between;gap:10px;padding:10px 0;
+    border-bottom:1px solid var(--line);font-family:ui-monospace,Menlo,monospace;font-size:12px}
+  .pass:last-child{border-bottom:none}
+  .pass .t{color:var(--txt);font-weight:600}
+  .pass .d{color:var(--dim);font-size:11px;margin-top:2px}
+  .pass .vis{color:var(--ok);font-size:10px;letter-spacing:.1em}
+  .pass .dark{color:var(--dim);font-size:10px;letter-spacing:.1em}
+
+  /* ── start screen ────────────────────────────────── */
+  #start{position:fixed;inset:0;z-index:20;display:flex;flex-direction:column;
+    justify-content:flex-end;background:
+      radial-gradient(120% 60% at 50% -10%, #12222f 0%, #05080c 60%);
+    padding:0 22px calc(env(safe-area-inset-bottom) + 34px)}
+  #starfield{position:absolute;inset:0;pointer-events:none}
+  #start .eyebrow{font-size:10px;letter-spacing:.4em;color:var(--acc);margin-bottom:10px}
+  #start h1{font-size:44px;font-weight:800;letter-spacing:-.02em;line-height:.98;margin-bottom:14px}
+  #start h1 em{font-style:normal;color:var(--acc)}
+  #start p{color:var(--dim);font-size:14px;line-height:1.55;max-width:34ch;margin-bottom:26px}
+  #go{width:100%;padding:17px;border-radius:14px;border:none;background:var(--acc);
+    color:#04222e;font-size:16px;font-weight:700;letter-spacing:.02em;cursor:pointer}
+  #go:disabled{opacity:.45}
+  #demo{width:100%;padding:13px;margin-top:10px;border-radius:14px;cursor:pointer;
+    border:1px solid var(--line);background:none;color:var(--dim);font-size:13px}
+  #libst{font-size:10px;color:var(--dim);letter-spacing:.1em;margin-top:14px;
+    font-family:ui-monospace,Menlo,monospace}
+
+  #toast{position:fixed;left:50%;top:calc(env(safe-area-inset-top) + 54px);z-index:30;
+    transform:translateX(-50%);background:var(--pane);border:1px solid var(--line);
+    border-radius:10px;padding:9px 15px;font-size:12.5px;max-width:86vw;text-align:center;
+    backdrop-filter:blur(10px);opacity:0;transition:opacity .3s;pointer-events:none}
+</style>
+</head>
+<body>
+
+<video id="cam" autoplay muted playsinline></video>
+<div id="tint"></div>
+<canvas id="view"></canvas>
+
+<div id="top">
+  <span id="hud">AZ ---° · EL ---°</span>
+  <span id="cnt"><b>0</b> nad horyzontem · 0 śledzonych</span>
+</div>
+<div id="brand">SATELITY&nbsp;AR</div>
+
+<canvas id="radar" width="132" height="132"></canvas>
+
+<div id="btns">
+  <button class="rbtn" id="bIss"><span>◎</span>ISS</button>
+  <button class="rbtn" id="bPass"><span>⏱</span>przeloty</button>
+  <button class="rbtn" id="bNight"><span>☾</span>noc</button>
+  <button class="rbtn" id="bSet"><span>≡</span>opcje</button>
+</div>
+
+<!-- info o satelicie -->
+<div class="panel" id="info">
+  <div class="p-head">
+    <div><div class="p-eyebrow" id="iCat">SATELITA</div><div class="p-title" id="iName">—</div></div>
+    <button class="x" onclick="closeInfo()">×</button>
+  </div>
+  <div class="grid">
+    <div><div class="k">AZYMUT</div><div id="iAz">—</div></div>
+    <div><div class="k">ELEWACJA</div><div id="iEl">—</div></div>
+    <div><div class="k">ODLEGŁOŚĆ OD CIEBIE</div><div id="iRng">—</div></div>
+    <div><div class="k">WYSOKOŚĆ ORBITY</div><div id="iAlt">—</div></div>
+    <div><div class="k">PRĘDKOŚĆ</div><div id="iSpd">—</div></div>
+    <div><div class="k">NR NORAD</div><div id="iNum">—</div></div>
+  </div>
+  <span class="badge" id="iVis">—</span>
+</div>
+
+<!-- przeloty ISS -->
+<div class="panel" id="passes">
+  <div class="p-head">
+    <div><div class="p-eyebrow">NAJBLIŻSZE 24 H</div><div class="p-title">Przeloty ISS nad Tobą</div></div>
+    <button class="x" onclick="el('passes').classList.remove('open')">×</button>
+  </div>
+  <div id="passList" style="max-height:44vh;overflow-y:auto">Obliczam orbitę…</div>
+</div>
+
+<!-- ustawienia -->
+<div class="panel" id="set">
+  <div class="p-head">
+    <div><div class="p-eyebrow">KONFIGURACJA</div><div class="p-title">Opcje</div></div>
+    <button class="x" onclick="el('set').classList.remove('open')">×</button>
+  </div>
+  <div class="row"><div>Stacje kosmiczne<small>ISS, Tiangong, statki załogowe</small></div>
+    <div class="sw on" id="gStations" onclick="toggleGroup('stations')"></div></div>
+  <div class="row"><div>Najjaśniejsze satelity<small>~150 obiektów widocznych gołym okiem</small></div>
+    <div class="sw on" id="gVisual" onclick="toggleGroup('visual')"></div></div>
+  <div class="row"><div>Starlink<small>kilka tysięcy — może spowolnić telefon</small></div>
+    <div class="sw" id="gStarlink" onclick="toggleGroup('starlink')"></div></div>
+  <div class="row"><div>Kalibracja kompasu<small>przesuń, aż Słońce ☉ trafi w swoje miejsce</small></div>
+    <div class="cal">
+      <button onclick="calib(-5)">−5</button><button onclick="calib(-1)">−1</button>
+      <span class="mono" id="calV" style="min-width:34px;text-align:center">0°</span>
+      <button onclick="calib(1)">+1</button><button onclick="calib(5)">+5</button>
+    </div></div>
+  <div class="row"><div>Pole widzenia kamery<small id="fovV">65°</small></div>
+    <input type="range" min="45" max="90" value="65" oninput="setFov(this.value)"></div>
+</div>
+
+<!-- ekran startowy -->
+<div id="start">
+  <canvas id="starfield"></canvas>
+  <div style="position:relative">
+    <div class="eyebrow">OBSERWATORIUM KIESZONKOWE</div>
+    <h1>Co teraz leci<br><em>nad Twoją głową?</em></h1>
+    <p>Skieruj aparat w niebo. Aplikacja policzy na żywo pozycje satelitów
+       z danych orbitalnych NORAD i podpisze je na obrazie z kamery.</p>
+    <button id="go" disabled onclick="start(false)">Uruchom kamerę AR</button>
+    <button id="demo" onclick="start(true)">Tryb demo — bez kamery i czujników</button>
+    <div id="libst">ŁADOWANIE BIBLIOTEKI ORBITALNEJ…</div>
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<script>
+"use strict";
+/* ═══════════════ pomocnicze ═══════════════ */
+const el=id=>document.getElementById(id);
+const rad=d=>d*Math.PI/180, deg=r=>r*180/Math.PI;
+const dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+const cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
+const norm=v=>{const l=Math.hypot(v[0],v[1],v[2])||1;return[v[0]/l,v[1]/l,v[2]/l]};
+const DIRS=["N","NNE","NE","ENE","E","ESE","SE","SSE","S","SSW","SW","WSW","W","WNW","NW","NNW"];
+const dirName=a=>DIRS[Math.round(((deg(a)%360)+360)%360/22.5)%16];
+let toastT;
+function toast(m,ms=3200){const t=el("toast");t.textContent=m;t.style.opacity=1;
+  clearTimeout(toastT);toastT=setTimeout(()=>t.style.opacity=0,ms);}
+
+/* ═══════════════ stan ═══════════════ */
+const S={run:false,demo:false,camOn:false,sensors:false,hasAbs:false,
+  ori:null,dragAz:180,dragEl:25,
+  obsGd:null,obsTxt:"",fov:65,azOff:0,
+  night:false,findISS:false,sel:null,
+  sunEci:null,sunAz:0,sunEl:-1,sunElObs:-1,
+  above:0};
+const sats=new Map(); let fast=[],slow=[],slowIdx=0;
+
+const GROUPS={
+  stations:{q:"stations",label:"Stacje",color:()=>P().sta,on:true,loaded:false},
+  visual:  {q:"visual",  label:"Najjaśniejsze",color:()=>P().vis,on:true,loaded:false},
+  starlink:{q:"starlink",label:"Starlink",color:()=>P().stl,on:false,loaded:false},
+};
+const PAL_DAY={sta:"#4fdcff",vis:"#ffd166",stl:"#b79bff",txt:"#eaf6ff",dim:"rgba(200,225,240,.55)",
+  ok:"#8cffb0",sel:"#ff7a9e",sun:"#ffe08a",star:"rgba(255,255,255,.8)",hor:"rgba(150,200,230,.5)"};
+const PAL_NIGHT={sta:"#ff7b7b",vis:"#ff9d6b",stl:"#ff6b6b",txt:"#ffd9d9",dim:"rgba(255,150,150,.5)",
+  ok:"#ff8a8a",sel:"#ff5c5c",sun:"#ffb08a",star:"rgba(255,140,140,.7)",hor:"rgba(255,120,120,.4)"};
+const P=()=>S.night?PAL_NIGHT:PAL_DAY;
+
+/* ═══════════════ ładowanie satellite.js (kilka wersji CDN) ═══════════════ */
+const VERS=["5.0.0","4.1.4","4.1.3","4.0.0","3.0.1"];
+function loadLib(i=0){return new Promise((res,rej)=>{
+  if(i>=VERS.length)return rej();
+  const s=document.createElement("script");
+  s.src=`https://cdnjs.cloudflare.com/ajax/libs/satellite.js/${VERS[i]}/satellite.min.js`;
+  s.onload=res; s.onerror=()=>loadLib(i+1).then(res,rej);
+  document.head.appendChild(s);});}
+loadLib().then(()=>{el("go").disabled=false;
+  el("libst").textContent="GOTOWE · MODEL ORBITALNY SGP4 ZAŁADOWANY";
+}).catch(()=>{el("libst").textContent="BŁĄD: brak połączenia z CDN — sprawdź internet i odśwież";});
+
+/* ═══════════════ dane TLE ═══════════════ */
+const FALLBACK=`ISS (ZARYA)
+1 25544U 98067A   26017.50000000  .00016000  00000+0  29000-3 0  9990
+2 25544  51.6390 337.2000 0004500  85.0000  30.0000 15.50100000493000
+TIANHE (CSS)
+1 48274U 21035A   26017.50000000  .00020000  00000+0  23000-3 0  9992
+2 48274  41.4700 200.0000 0005600 120.0000  60.0000 15.61000000265000
+HST (TELESKOP HUBBLE'A)
+1 20580U 90037B   26017.50000000  .00003000  00000+0  16000-3 0  9991
+2 20580  28.4690 120.0000 0002400 100.0000 300.0000 15.23000000700000`;
+
+function cleanName(n){return n.replace(/\s*\(ZARYA\)/,"").replace(/\s+/g," ").trim();}
+function addTles(text,group){
+  const L=text.split(/\r?\n/); let n=0;
+  for(let i=0;i<L.length-1;i++){
+    const a=L[i].trim();
+    if(a[0]==="1"&&a[1]===" "&&L[i+1]&&L[i+1].trim()[0]==="2"){
+      const name=i>0?cleanName(L[i-1]):"SAT";
+      try{
+        const rec=satellite.twoline2satrec(L[i],L[i+1]);
+        const num=String(rec.satnum).trim();
+        if(!sats.has(num))sats.set(num,{name,num,rec,group,el:-99,az:0,range:0,
+          sunlit:false,alt:0,spd:0,x:0,y:0,on:false});
+        n++;
+      }catch(e){}
+      i++;
+    }
+  }
+  rebuild(); return n;
+}
+function rebuild(){
+  fast=[];slow=[];
+  for(const s of sats.values()){
+    if(!GROUPS[s.group].on)continue;
+    (s.group==="stations"?fast:slow).push(s);
+  }
+}
+async function loadGroup(key){
+  const g=GROUPS[key]; if(g.loaded)return;
+  toast(`Pobieram: ${g.label}…`);
+  try{
+    const r=await fetch(`https://celestrak.org/NORAD/elements/gp.php?GROUP=${g.q}&FORMAT=tle`);
+    if(!r.ok)throw 0;
+    const n=addTles(await r.text(),key);
+    g.loaded=true; toast(`${g.label}: ${n} satelitów, świeże dane NORAD`);
+  }catch(e){
+    if(key==="stations"&&!sats.size){
+      addTles(FALLBACK,"stations");
+      toast("Brak internetu do Celestrak — dane wbudowane (pozycje ORIENTACYJNE)",5000);
+    }else toast(`Nie udało się pobrać: ${g.label}. Spróbuj później.`);
+  }
+}
+function toggleGroup(key){
+  const g=GROUPS[key]; g.on=!g.on;
+  el("g"+key[0].toUpperCase()+key.slice(1)).classList.toggle("on",g.on);
+  if(g.on)loadGroup(key);
+  rebuild();
+}
+
+/* ═══════════════ Słońce i cień Ziemi ═══════════════ */
+function sunEciCalc(d){
+  const n=d.getTime()/864e5+2440587.5-2451545.0;
+  const L=((280.460+0.9856474*n)%360+360)%360;
+  const g=rad(((357.528+0.9856003*n)%360+360)%360);
+  const lam=rad(L+1.915*Math.sin(g)+0.020*Math.sin(2*g));
+  const eps=rad(23.439-4e-7*n), R=149597870.7;
+  return{x:R*Math.cos(lam),y:R*Math.cos(eps)*Math.sin(lam),z:R*Math.sin(eps)*Math.sin(lam)};
+}
+function isSunlit(p,sun){
+  const su=norm([sun.x,sun.y,sun.z]),v=[p.x,p.y,p.z],d=dot(v,su);
+  if(d>=0)return true;
+  return Math.sqrt(Math.max(dot(v,v)-d*d,0))>6371;
+}
+
+/* ═══════════════ propagacja ═══════════════ */
+function compute(s,d,gmst){
+  let pv; try{pv=satellite.propagate(s.rec,d);}catch(e){s.el=-99;return;}
+  if(!pv||!pv.position){s.el=-99;return;}
+  const la=satellite.ecfToLookAngles(S.obsGd,satellite.eciToEcf(pv.position,gmst));
+  s.az=((la.azimuth%(2*Math.PI))+2*Math.PI)%(2*Math.PI);
+  s.el=la.elevation; s.range=la.rangeSat;
+  if(s.el>rad(-10)&&S.sunEci)s.sunlit=isSunlit(pv.position,S.sunEci);
+  if(s===S.sel||s.num==="25544"){
+    try{s.alt=satellite.eciToGeodetic(pv.position,gmst).height;
+      const v=pv.velocity;s.spd=Math.hypot(v.x,v.y,v.z);}catch(e){}
+  }
+}
+const visibleNow=s=>s.el>0&&s.sunlit&&S.sunElObs<rad(-6);
+
+/* ═══════════════ orientacja ═══════════════ */
+window.addEventListener("deviceorientationabsolute",e=>{S.hasAbs=true;handleOri(e);});
+window.addEventListener("deviceorientation",e=>{if(!S.hasAbs)handleOri(e);});
+function handleOri(e){
+  let a=e.alpha;
+  if(typeof e.webkitCompassHeading==="number"&&!isNaN(e.webkitCompassHeading))
+    a=360-e.webkitCompassHeading;               /* iOS: prawdziwy kompas */
+  if(a==null||e.beta==null||e.gamma==null)return;
+  S.ori={a,b:e.beta,g:e.gamma}; S.sensors=true;
+}
+function screenAng(){return (screen.orientation&&screen.orientation.angle)||window.orientation||0;}
+function basis(){
+  if(!S.sensors||S.demo){                       /* sterowanie palcem */
+    const az=rad(S.dragAz),elv=rad(S.dragEl);
+    const f=[Math.cos(elv)*Math.sin(az),Math.cos(elv)*Math.cos(az),Math.sin(elv)];
+    const r=norm([f[1],-f[0],0]); return{f,r,u:cross(r,f)};
+  }
+  const o=S.ori; if(!o)return null;
+  const a=rad(o.a+S.azOff),b=rad(o.b),g=rad(o.g);
+  const cA=Math.cos(a),sA=Math.sin(a),cB=Math.cos(b),sB=Math.sin(b),cG=Math.cos(g),sG=Math.sin(g);
+  /* R = Rz(α)·Rx(β)·Ry(γ): układ telefonu → układ świata (E,N,góra) */
+  const R=[cA*cG-sA*sB*sG,-sA*cB,cA*sG+sA*sB*cG,
+           sA*cG+cA*sB*sG, cA*cB,sA*sG-cA*sB*cG,
+           -cB*sG,         sB,   cB*cG];
+  const M=v=>[R[0]*v[0]+R[1]*v[1]+R[2]*v[2],
+              R[3]*v[0]+R[4]*v[1]+R[5]*v[2],
+              R[6]*v[0]+R[7]*v[1]+R[8]*v[2]];
+  const t=rad(screenAng()),c=Math.cos(t),s=Math.sin(t);
+  return{f:M([0,0,-1]),r:M([c,-s,0]),u:M([s,c,0])};
+}
+function project(az,elv,B,W,H,focal){
+  const v=[Math.cos(elv)*Math.sin(az),Math.cos(elv)*Math.cos(az),Math.sin(elv)];
+  const pf=dot(v,B.f),pr=dot(v,B.r),pu=dot(v,B.u);
+  return{pf,pr,pu,x:W/2+pr/Math.max(pf,1e-6)*focal,y:H/2-pu/Math.max(pf,1e-6)*focal};
+}
+
+/* ═══════════════ canvas ═══════════════ */
+const cv=el("view"),ctx=cv.getContext("2d");
+const rc=el("radar"),rctx=rc.getContext("2d");
+let W=0,H=0,DPR=1;
+function resize(){DPR=Math.min(devicePixelRatio||1,2);
+  W=innerWidth;H=innerHeight;cv.width=W*DPR;cv.height=H*DPR;
+  cv.style.width=W+"px";cv.style.height=H+"px";}
+addEventListener("resize",resize);resize();
+
+/* gwiazdy tła (gdy brak kamery) */
+const STARS=[];for(let i=0;i<260;i++)
+  STARS.push({az:Math.random()*2*Math.PI,el:Math.asin(Math.random()*1.06-0.06),
+    m:.4+Math.random()*1.2});
+
+/* ═══════════════ pętla ═══════════════ */
+let lastSlowTs=0,lastSun=0,lastInfo=0;
+function frame(){
+  if(!S.run)return; requestAnimationFrame(frame);
+  const now=new Date(),gmst=satellite.gstime(now);
+
+  if(now-lastSun>1000){
+    S.sunEci=sunEciCalc(now);
+    const la=satellite.ecfToLookAngles(S.obsGd,satellite.eciToEcf(S.sunEci,gmst));
+    S.sunAz=la.azimuth;S.sunEl=la.elevation;S.sunElObs=la.elevation;
+    lastSun=now;
+    let n=0;for(const s of sats.values())if(s.el>0&&GROUPS[s.group].on)n++;
+    S.above=n;
+    el("cnt").innerHTML=`<b>${n}</b> nad horyzontem · ${sats.size} śledzonych`;
+  }
+  for(const s of fast)compute(s,now,gmst);
+  let budget=Math.min(320,slow.length);
+  while(budget-->0&&slow.length){slowIdx=(slowIdx+1)%slow.length;compute(slow[slowIdx],now,gmst);}
+  if(S.sel&&S.sel.group!=="stations")compute(S.sel,now,gmst);
+
+  const B=basis();
+  ctx.setTransform(DPR,0,0,DPR,0,0);ctx.clearRect(0,0,W,H);
+  if(!B)return;
+  const focal=(H/2)/Math.tan(rad(S.fov)/2),pal=P();
+
+  const hAz=Math.atan2(B.f[0],B.f[1]),hEl=Math.asin(Math.max(-1,Math.min(1,B.f[2])));
+  el("hud").textContent=`AZ ${String(Math.round(((deg(hAz)%360)+360)%360)).padStart(3,"0")}° ${dirName(hAz)} · EL ${Math.round(deg(hEl))}°`;
+
+  if(!S.camOn){                                  /* tło: gradient + gwiazdy */
+    const gr=ctx.createLinearGradient(0,0,0,H);
+    gr.addColorStop(0,"#070d14");gr.addColorStop(1,"#0b1420");
+    ctx.fillStyle=gr;ctx.fillRect(0,0,W,H);
+    ctx.fillStyle=pal.star;
+    for(const st of STARS){const p=project(st.az,st.el,B,W,H,focal);
+      if(p.pf>0.1&&p.x>-5&&p.x<W+5&&p.y>-5&&p.y<H+5){
+        ctx.globalAlpha=.3+.5*st.m;ctx.fillRect(p.x,p.y,st.m,st.m);}}
+    ctx.globalAlpha=1;
+  }
+
+  drawHorizon(B,focal,pal);
+  drawSun(B,focal,pal);
+  drawSats(B,focal,pal,now);
+  if(S.findISS)drawFinder(B,focal,pal);
+  drawRadar(hAz,pal);
+  if(S.sel&&now-lastInfo>250){lastInfo=now;fillInfo();}
+}
+
+/* horyzont + róża kierunków w świecie AR */
+function drawHorizon(B,focal,pal){
+  ctx.strokeStyle=pal.hor;ctx.lineWidth=1;ctx.beginPath();let started=false;
+  for(let a=0;a<=360;a+=3){
+    const p=project(rad(a),0,B,W,H,focal);
+    if(p.pf>0.1&&p.x>-80&&p.x<W+80&&Math.abs(p.y)<H*2){
+      if(!started){ctx.moveTo(p.x,p.y);started=true;}else ctx.lineTo(p.x,p.y);
+    }else started=false;
+  }
+  ctx.stroke();
+  ctx.font="600 12px ui-monospace,Menlo,monospace";ctx.textAlign="center";
+  for(let i=0;i<16;i+=2){
+    const p=project(rad(i*22.5),0,B,W,H,focal);
+    if(p.pf>0.1&&p.x>-30&&p.x<W+30&&p.y>-20&&p.y<H+20){
+      ctx.fillStyle=i===0?pal.sel:pal.hor;
+      ctx.fillText(DIRS[i],p.x,p.y+16);
+      ctx.fillRect(p.x-.5,p.y-4,1,8);
+    }
+  }
+}
+function drawSun(B,focal,pal){
+  if(S.sunEl<rad(-12))return;
+  const p=project(S.sunAz,S.sunEl,B,W,H,focal);
+  if(p.pf<=0.1||p.x<-40||p.x>W+40||p.y<-40||p.y>H+40)return;
+  ctx.strokeStyle=pal.sun;ctx.fillStyle=pal.sun;ctx.lineWidth=1.5;
+  ctx.beginPath();ctx.arc(p.x,p.y,10,0,7);ctx.stroke();
+  ctx.beginPath();ctx.arc(p.x,p.y,2.5,0,7);ctx.fill();
+  ctx.font="10px ui-monospace,Menlo,monospace";ctx.textAlign="center";
+  ctx.fillText("SŁOŃCE",p.x,p.y+24);
+}
+function drawSats(B,focal,pal,now){
+  const t=now/1000;let onScreen=0;const drawn=[];
+  for(const s of sats.values()){
+    s.on=false;
+    if(s.el<rad(-2)||!GROUPS[s.group].on)continue;
+    const p=project(s.az,s.el,B,W,H,focal);
+    if(p.pf<=0.08||p.x<-30||p.x>W+30||p.y<-30||p.y>H+30)continue;
+    s.x=p.x;s.y=p.y;s.on=true;onScreen++;drawn.push(s);
+  }
+  drawn.sort((a,b)=>(a.group==="stations")-(b.group==="stations"));
+  for(const s of drawn){
+    const col=GROUPS[s.group].color(),vis=visibleNow(s),seld=s===S.sel;
+    const r=s.group==="stations"?5:s.group==="starlink"?2:3;
+    ctx.fillStyle=col;ctx.beginPath();ctx.arc(s.x,s.y,r,0,7);ctx.fill();
+    if(vis){ctx.strokeStyle=pal.ok;ctx.lineWidth=1.2;
+      ctx.beginPath();ctx.arc(s.x,s.y,r+4+Math.sin(t*4)*1.5,0,7);ctx.stroke();}
+    if(seld){ctx.strokeStyle=pal.sel;ctx.lineWidth=1.5;
+      ctx.beginPath();ctx.arc(s.x,s.y,r+9,0,7);ctx.stroke();
+      ctx.beginPath();ctx.moveTo(s.x,s.y-r-16);ctx.lineTo(s.x,s.y-r-9);ctx.stroke();}
+    const label=seld||s.group==="stations"||vis||onScreen<=14;
+    if(label){
+      ctx.font=(s.group==="stations"?"700 13px":"600 11px")+" ui-monospace,Menlo,monospace";
+      ctx.textAlign="left";
+      const txt=s.name.length>22?s.name.slice(0,21)+"…":s.name;
+      ctx.fillStyle="rgba(0,0,0,.55)";ctx.fillText(txt,s.x+r+6,s.y+4.5);
+      ctx.fillStyle=seld?pal.sel:col;ctx.fillText(txt,s.x+r+5,s.y+3.5);
+    }
+  }
+}
+function drawFinder(B,focal,pal){
+  const iss=sats.get("25544");if(!iss)return;
+  const p=project(iss.az,iss.el,B,W,H,focal);
+  const off=p.pf<=0.1||p.x<0||p.x>W||p.y<0||p.y>H;
+  if(!off)return;
+  const d=norm([p.pr,-p.pu,0]);
+  const cx=W/2+d[0]*Math.min(W,H)*.32,cy=H/2+d[1]*Math.min(W,H)*.32;
+  const ang=Math.atan2(d[1],d[0]);
+  ctx.save();ctx.translate(cx,cy);ctx.rotate(ang);
+  ctx.fillStyle=pal.sel;
+  ctx.beginPath();ctx.moveTo(16,0);ctx.lineTo(-8,-9);ctx.lineTo(-3,0);ctx.lineTo(-8,9);ctx.closePath();ctx.fill();
+  ctx.restore();
+  const sep=Math.round(deg(Math.acos(Math.max(-1,Math.min(1,
+    dot([Math.cos(iss.el)*Math.sin(iss.az),Math.cos(iss.el)*Math.cos(iss.az),Math.sin(iss.el)],B.f))))));
+  ctx.fillStyle=pal.sel;ctx.font="700 12px ui-monospace,Menlo,monospace";ctx.textAlign="center";
+  ctx.fillText(`ISS ${sep}° ${iss.el<0?"(pod horyzontem)":""}`,cx-d[0]*34,cy-d[1]*34+4);
+}
+
+/* radar — mapa nieba, kierunek patrzenia u góry */
+function drawRadar(hAz,pal){
+  const R=62,C=66;rctx.setTransform(1,0,0,1,0,0);rctx.clearRect(0,0,132,132);
+  rctx.fillStyle="rgba(7,13,19,.72)";rctx.beginPath();rctx.arc(C,C,R,0,7);rctx.fill();
+  rctx.strokeStyle="rgba(140,190,220,.28)";rctx.lineWidth=1;
+  for(const f of[1,.55])
+    {rctx.beginPath();rctx.arc(C,C,R*f,0,7);rctx.stroke();}
+  const hfov=2*Math.atan(Math.tan(rad(S.fov)/2)*W/H);
+  rctx.fillStyle="rgba(95,217,255,.13)";
+  rctx.beginPath();rctx.moveTo(C,C);
+  rctx.arc(C,C,R,-Math.PI/2-hfov/2,-Math.PI/2+hfov/2);rctx.closePath();rctx.fill();
+  const nA=-hAz-Math.PI/2;
+  rctx.fillStyle=pal.sel;rctx.font="700 10px ui-monospace,Menlo,monospace";
+  rctx.textAlign="center";rctx.textBaseline="middle";
+  rctx.fillText("N",C+Math.cos(nA)*(R-8),C+Math.sin(nA)*(R-8));
+  for(const s of sats.values()){
+    if(s.el<0||!GROUPS[s.group].on)continue;
+    const a=s.az-hAz-Math.PI/2,rr=(1-s.el/(Math.PI/2))*R*.95;
+    const x=C+Math.cos(a)*rr,y=C+Math.sin(a)*rr;
+    rctx.fillStyle=s===S.sel?pal.sel:GROUPS[s.group].color();
+    const d=s.group==="stations"?2.4:1.4;
+    rctx.fillRect(x-d/2,y-d/2,d,d);
+  }
+  rctx.fillStyle=pal.txt;rctx.fillRect(C-1.5,C-1.5,3,3);
+}
+
+/* ═══════════════ interakcja ═══════════════ */
+let pd=null;
+cv.addEventListener("pointerdown",e=>{pd={x:e.clientX,y:e.clientY,az:S.dragAz,el:S.dragEl,mv:0};});
+cv.addEventListener("pointermove",e=>{
+  if(!pd)return;
+  const dx=e.clientX-pd.x,dy=e.clientY-pd.y;pd.mv=Math.max(pd.mv,Math.hypot(dx,dy));
+  if(!S.sensors||S.demo){
+    const k=S.fov/H;
+    S.dragAz=pd.az-dx*k;S.dragEl=Math.max(-30,Math.min(89,pd.el+dy*k));
+  }});
+cv.addEventListener("pointerup",e=>{
+  if(pd&&pd.mv<9)tap(e.clientX,e.clientY);pd=null;});
+function tap(x,y){
+  let best=null,bd=38;
+  for(const s of sats.values())if(s.on){
+    const d=Math.hypot(s.x-x,s.y-y);if(d<bd){bd=d;best=s;}}
+  if(best){S.sel=best;fillInfo();el("info").classList.add("open");}
+  else closeInfo();
+}
+function closeInfo(){S.sel=null;el("info").classList.remove("open");}
+function fillInfo(){
+  const s=S.sel;if(!s)return;
+  el("iName").textContent=s.name;
+  el("iCat").textContent=GROUPS[s.group].label.toUpperCase();
+  el("iAz").textContent=`${Math.round(deg(s.az))}° ${dirName(s.az)}`;
+  el("iEl").textContent=`${deg(s.el).toFixed(1)}°`;
+  el("iRng").textContent=`${Math.round(s.range).toLocaleString("pl")} km`;
+  el("iAlt").textContent=s.alt?`${Math.round(s.alt)} km`:"—";
+  el("iSpd").textContent=s.spd?`${s.spd.toFixed(2)} km/s`:"—";
+  el("iNum").textContent=s.num;
+  const v=el("iVis");
+  if(s.el<=0){v.textContent="Pod horyzontem";v.className="badge";}
+  else if(visibleNow(s)){v.textContent="✦ Widoczny teraz gołym okiem";v.className="badge vis";}
+  else if(s.sunlit){v.textContent="Oświetlony, ale niebo za jasne";v.className="badge";}
+  else{v.textContent="W cieniu Ziemi — niewidoczny";v.className="badge";}
+}
+
+/* przyciski */
+el("bSet").onclick=()=>{el("set").classList.toggle("open");el("passes").classList.remove("open");};
+el("bNight").onclick=()=>{S.night=!S.night;document.body.classList.toggle("night",S.night);
+  el("bNight").classList.toggle("on",S.night);};
+el("bIss").onclick=()=>{S.findISS=!S.findISS;el("bIss").classList.toggle("on",S.findISS);
+  if(S.findISS){const i=sats.get("25544");if(i){S.sel=i;fillInfo();el("info").classList.add("open");}}};
+el("bPass").onclick=()=>{el("passes").classList.toggle("open");el("set").classList.remove("open");
+  if(el("passes").classList.contains("open"))showPasses();};
+function calib(d){S.azOff+=d;el("calV").textContent=(S.azOff>0?"+":"")+S.azOff+"°";}
+function setFov(v){S.fov=+v;el("fovV").textContent=v+"°";}
+
+/* ═══════════════ przeloty ISS ═══════════════ */
+function showPasses(){
+  const box=el("passList");
+  const iss=sats.get("25544");
+  if(!iss){box.textContent="Brak danych ISS — włącz grupę „Stacje kosmiczne”.";return;}
+  box.textContent="Obliczam orbitę na 24 h…";
+  setTimeout(()=>{
+    const out=[];const step=30e3;let t=Date.now();const end=t+24*36e5;
+    let inP=false,pass=null;
+    while(t<end&&out.length<6){
+      const d=new Date(t),g=satellite.gstime(d);
+      let pv;try{pv=satellite.propagate(iss.rec,d);}catch(e){break;}
+      if(pv&&pv.position){
+        const la=satellite.ecfToLookAngles(S.obsGd,satellite.eciToEcf(pv.position,g));
+        if(la.elevation>rad(10)){
+          if(!inP){inP=true;pass={s:t,max:0,azS:la.azimuth,vis:false};}
+          if(la.elevation>pass.max)pass.max=la.elevation;
+          pass.azE=la.azimuth;
+          const sun=sunEciCalc(d);
+          const sEl=satellite.ecfToLookAngles(S.obsGd,satellite.eciToEcf(sun,g)).elevation;
+          if(isSunlit(pv.position,sun)&&sEl<rad(-6))pass.vis=true;
+        }else if(inP){inP=false;pass.e=t;out.push(pass);}
+      }
+      t+=step;
+    }
+    if(!out.length){box.textContent="Brak przelotów ISS powyżej 10° w ciągu 24 h.";return;}
+    const F=new Intl.DateTimeFormat("pl-PL",{weekday:"short",hour:"2-digit",minute:"2-digit"});
+    box.innerHTML=out.map(p=>`
+      <div class="pass">
+        <div><div class="t">${F.format(p.s)} – ${new Intl.DateTimeFormat("pl-PL",{hour:"2-digit",minute:"2-digit"}).format(p.e)}</div>
+        <div class="d">maks. ${Math.round(deg(p.max))}° · ${dirName(p.azS)} → ${dirName(p.azE)}</div></div>
+        <div class="${p.vis?"vis":"dark"}">${p.vis?"✦ WIDOCZNY":"W CIENIU"}</div>
+      </div>`).join("");
+  },30);
+}
+
+/* ═══════════════ start ═══════════════ */
+function setObserver(lat,lon,altKm,label){
+  S.obsGd={latitude:rad(lat),longitude:rad(lon),height:altKm||0};
+  S.obsTxt=label||`${lat.toFixed(2)}, ${lon.toFixed(2)}`;
+}
+async function start(demo){
+  if(typeof satellite==="undefined"){toast("Chwila — biblioteka orbitalna jeszcze się ładuje…");return;}
+  S.demo=demo;
+  el("start").style.display="none";
+  if(!demo){
+    try{if(window.DeviceOrientationEvent&&DeviceOrientationEvent.requestPermission)
+      await DeviceOrientationEvent.requestPermission();}catch(e){}
+    try{
+      const st=await navigator.mediaDevices.getUserMedia({video:{facingMode:"environment"},audio:false});
+      el("cam").srcObject=st;await el("cam").play();S.camOn=true;
+    }catch(e){toast("Brak dostępu do kamery — pokazuję sztuczne niebo");}
+    if(navigator.geolocation)navigator.geolocation.getCurrentPosition(
+      p=>{setObserver(p.coords.latitude,p.coords.longitude,(p.coords.altitude||0)/1000);
+        toast(`Lokalizacja: ${S.obsTxt}`);},
+      ()=>{setObserver(52.2297,21.0122,0.1,"Warszawa (domyślnie)");
+        toast("Brak GPS — przyjmuję Warszawę");},
+      {enableHighAccuracy:false,timeout:8000});
+    try{if(navigator.wakeLock)navigator.wakeLock.request("screen");}catch(e){}
+    setTimeout(()=>{if(!S.sensors){
+      toast("Czujniki niedostępne — rozglądaj się, przeciągając palcem",4500);}},1800);
+  }else{
+    setObserver(52.2297,21.0122,0.1,"Warszawa (demo)");
+    toast("Tryb demo: przeciągaj palcem po ekranie, dotknij satelity");
+  }
+  if(!S.obsGd)setObserver(52.2297,21.0122,0.1,"Warszawa (domyślnie)");
+  S.run=true;
+  loadGroup("stations");loadGroup("visual");
+  requestAnimationFrame(frame);
+}
+
+/* gwiazdy na ekranie startowym */
+(function(){const c=el("starfield");const g=c.getContext("2d");
+  const rz=()=>{c.width=c.offsetWidth;c.height=c.offsetHeight;
+    g.fillStyle="rgba(255,255,255,.7)";
+    for(let i=0;i<120;i++){const s=Math.random();
+      g.globalAlpha=.15+s*.6;
+      g.fillRect(Math.random()*c.width,Math.random()*c.height*.75,s*1.6,s*1.6);}};
+  setTimeout(rz,50);})();
+document.addEventListener("visibilitychange",()=>{
+  if(!document.hidden&&S.run&&navigator.wakeLock)
+    navigator.wakeLock.request("screen").catch(()=>{});});
+</script>
+</body>
+</html>
